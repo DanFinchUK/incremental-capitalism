@@ -77,7 +77,7 @@ export function teardown(): void {
     })
     .sort((a, b) => b.income - a.income)
   const baseHours = mean([...base.values()])
-  const KIND: Record<string, string> = { income: 'Yardstick', trait: 'Heir trait', inherited: 'Inherited', advisor: 'Advisor', copies: 'Copies', favour: 'Favoured' }
+  const KIND: Record<string, string> = { income: 'Yardstick', trait: 'Heir trait', inherited: 'Inherited', advisor: 'Advisor', copies: 'Copies', favour: 'Favoured', mixed: 'In an office' }
   const pct = (x: number) => `${x >= 0 ? '+' : ''}${(100 * x).toFixed(1)}%`
   const lines = [
     `Solo runs: one thing on offer for the whole run, against nothing (${baseHours.toFixed(2)} h on average)`,
@@ -109,7 +109,7 @@ export function teardown(): void {
       // Filed as the trial ladder's, as they were while it ran beside the
       // original one, so the ledger's history for it lines up
       ladder: 'trial',
-      key: `trial-${process.env.SOLO_SET === 'copies' || process.env.SOLO_SET === 'favour' ? `${process.env.SOLO_SET}-` : ''}${process.env.SOLO_TO === 'duke' ? 'duke' : 'class9'}`,
+      key: `trial-${process.env.SOLO_SET === 'copies' || process.env.SOLO_SET === 'favour' || process.env.SOLO_SET === 'mixed' ? `${process.env.SOLO_SET}-` : ''}${process.env.SOLO_TO === 'duke' ? 'duke' : 'class9'}`,
       seeds: Math.max(...rows.map((r) => r.seed)),
       baselineHours: baseHours,
       rows: table.map((t) => ({
@@ -118,7 +118,8 @@ export function teardown(): void {
         name: t.name,
         ...(t.of ? { of: t.of, family: t.family, copies: t.copies } : {}),
         ...(t.kind === 'favour' ? { family: t.family } : {}),
-        ...(t.kind === 'advisor' || t.kind === 'copies' || t.kind === 'favour' ? { held: Number(t.held.toFixed(2)) } : {}),
+        ...(t.kind === 'mixed' ? { of: t.of, family: t.family } : {}),
+        ...(t.kind === 'advisor' || t.kind === 'copies' || t.kind === 'favour' || t.kind === 'mixed' ? { held: Number(t.held.toFixed(2)) } : {}),
         worth: t.income,
         saved: t.saved,
         err: t.err,

@@ -11,3 +11,16 @@ export function setSimOffer(advisorId: string | null): void {
 export function simOffer(): string | null {
   return only
 }
+
+// The mixed-office runs measure one advisor among whoever else turns up:
+// every introduction is rolled as usual, then this advisor takes the last
+// place on it, if they aren't on it already
+let included: string | null = null
+
+export function setSimOfferIncluded(advisorId: string | null): void {
+  included = advisorId
+}
+
+export function simOfferIncluded(): string | null {
+  return included
+}

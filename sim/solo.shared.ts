@@ -23,6 +23,10 @@
 // SOLO_SET=favour plays the game as it is, real introductions and heirs,
 // with the bot favouring one advisor family whenever one is on offer,
 // against the same bot favouring nothing: what chasing a family really gets.
+// SOLO_SET=mixed plays the game as it is too, but every introduction includes
+// the advisor being measured, and the bot takes them whenever the office
+// holds none of their family: what one advisor adds among whoever else turns
+// up, against the same bot with ordinary introductions.
 declare const process: { env: Record<string, string | undefined> }
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -37,7 +41,7 @@ const TO_DUKE = process.env.SOLO_TO === 'duke'
 export const INCOME_LADDER = [1.1, 1.25, 1.5, 2, 3]
 
 export interface SoloVariant {
-  kind: 'none' | 'income' | 'trait' | 'inherited' | 'advisor' | 'copies' | 'favour'
+  kind: 'none' | 'income' | 'trait' | 'inherited' | 'advisor' | 'copies' | 'favour' | 'mixed'
   id: string
   name: string
   // Copies runs: the advisor, their family and how many
@@ -47,13 +51,14 @@ export interface SoloVariant {
   // What the bot plays with (favoured-family runs play without solo)
   solo: NonNullable<BotConfig['solo']>
   favour?: string
+  measure?: string
   incomeMult?: number
 }
 
 const NOBODY = { trait: null, inherit: null, advisor: null }
 const ONLY = process.env.SOLO_ONLY ? new RegExp(process.env.SOLO_ONLY) : null
 
-const SET = process.env.SOLO_SET === 'copies' || process.env.SOLO_SET === 'favour' ? process.env.SOLO_SET : 'singles'
+const SET = process.env.SOLO_SET === 'copies' || process.env.SOLO_SET === 'favour' || process.env.SOLO_SET === 'mixed' ? process.env.SOLO_SET : 'singles'
 const FAMILIES = [...new Set(ADVISORS.map((a) => a.family))]
 const MAX_COPIES = Number(process.env.SOLO_MAX_COPIES ?? (TO_DUKE ? 10 : 6))
 
@@ -62,6 +67,8 @@ export const SOLO_VARIANTS: ReadonlyArray<SoloVariant> = [
   ...INCOME_LADDER.map((k) => ({ kind: 'income' as const, id: `income-${k}`, name: `All income x${k}`, solo: NOBODY, incomeMult: k })),
   ...(SET === 'favour'
     ? FAMILIES.map((f) => ({ kind: 'favour' as const, id: `favour-${f}`, name: f, family: f, favour: f, solo: NOBODY }))
+    : SET === 'mixed'
+    ? ADVISORS.map((a) => ({ kind: 'mixed' as const, id: `mixed-${a.id}`, name: a.name, of: a.id, family: a.family, measure: a.id, solo: NOBODY }))
     : SET === 'copies'
     ? ADVISORS.flatMap((a) =>
         Array.from({ length: MAX_COPIES }, (_, i) => ({
@@ -93,13 +100,13 @@ export interface SoloResult {
 function playOne(v: SoloVariant, seed: number): SoloResult {
   const cfg: BotConfig = {
     ...FAST_TAPPER,
-    ...(SET === 'favour' ? { favour: v.favour } : { solo: v.solo }),
+    ...(SET === 'favour' ? { favour: v.favour } : SET === 'mixed' ? { measure: v.measure } : { solo: v.solo }),
     incomeMult: v.incomeMult,
     ...(TO_DUKE ? { elevations: 4 } : {})
   }
   let staffMinutes = 0
   let minutes = 0
-  const family = v.favour ?? (v.solo.advisor ? ADVISORS_BY_ID[v.solo.advisor].family : null)
+  const family = v.favour ?? (v.measure ? ADVISORS_BY_ID[v.measure].family : v.solo.advisor ? ADVISORS_BY_ID[v.solo.advisor].family : null)
   const gens = runCampaign(TO_DUKE ? 16 : 8, cfg, seed, (store) => {
     minutes += 1
     if (family) staffMinutes += [...store.officeSeats, ...store.paChairs].filter((a) => a && ADVISORS_BY_ID[a.advisorId]?.family === family).length

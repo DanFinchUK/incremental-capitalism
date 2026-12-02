@@ -15,7 +15,7 @@ import { useGameStore } from '../src/stores/game'
 import { HALL_KEY } from '../src/engine/hall'
 import { setHeadless } from '../src/utils/headless'
 import { setSimIncomeMult } from '../src/utils/simIncome'
-import { setSimOffer } from '../src/utils/simOffer'
+import { setSimOffer, setSimOfferIncluded } from '../src/utils/simOffer'
 import { setSimHeirs } from '../src/utils/simHeirs'
 
 // The sim plays hours in one synchronous loop. jsdom's localStorage queues a
@@ -83,6 +83,11 @@ export interface BotConfig {
   // advisor of this family when one is on offer, and never lets one go for
   // someone else (the strength report's favoured-family runs)
   favour?: string
+  // Plays as usual among the game's own introductions, but every one includes
+  // this advisor (src/utils/simOffer.ts), and the bot takes them whenever the
+  // office holds none of their family, then keeps them (the strength report's
+  // mixed-office runs)
+  measure?: string
   // All income multiplied by this, for the strength report's yardstick
   incomeMult?: number
 }
@@ -363,11 +368,21 @@ function manageOffice(store: Store, cfg: BotConfig): void {
   // who wants staff asks
   if (store.headhunterOffer.length === 0 && store.waitingOffers > 0) store.showWaitingOffer()
   if (store.headhunterOffer.length > 0) {
-    // Rarer is better; a favoured family (the strength report) beats any other
-    const worth = (id: string) => RARITY_RANK[ADVISORS_BY_ID[id].rarity] + (cfg.favour && ADVISORS_BY_ID[id].family === cfg.favour ? 10 : 0)
+    // Rarer is better; a favoured family (the strength report) beats any other,
+    // and so does the advisor being measured in a mixed office, while the
+    // office holds none of their family (and, held, they're never let go)
+    const measured = cfg.measure ? ADVISORS_BY_ID[cfg.measure].family : null
+    const holdsMeasured = measured !== null && [...store.officeSeats, ...store.paChairs].some((a) => a && ADVISORS_BY_ID[a.advisorId]?.family === measured)
+    const keep = (id: string) => (measured !== null && ADVISORS_BY_ID[id].family === measured ? 10 : 0)
+    const worth = (id: string) =>
+      RARITY_RANK[ADVISORS_BY_ID[id].rarity] + (cfg.favour && ADVISORS_BY_ID[id].family === cfg.favour ? 10 : 0) + keep(id)
+    const offered = (id: string) =>
+      RARITY_RANK[ADVISORS_BY_ID[id].rarity] +
+      (cfg.favour && ADVISORS_BY_ID[id].family === cfg.favour ? 10 : 0) +
+      (id === cfg.measure && !holdsMeasured ? 10 : measured !== null && ADVISORS_BY_ID[id].family === measured ? -10 : 0)
     let best = 0
     store.headhunterOffer.forEach((id, i) => {
-      if (worth(id) > worth(store.headhunterOffer[best])) best = i
+      if (offered(id) > offered(store.headhunterOffer[best])) best = i
     })
     if (store.officeSeats.some((s) => s === null)) {
       store.hireAdvisor(best)
@@ -378,7 +393,7 @@ function manageOffice(store: Store, cfg: BotConfig): void {
         if (rank(inst) < rank(store.officeSeats[seat])) seat = i
       })
       const existingRank = store.officeSeats[seat] ? worth(store.officeSeats[seat]!.advisorId) : -1
-      const candidateRank = worth(store.headhunterOffer[best])
+      const candidateRank = offered(store.headhunterOffer[best])
       if (candidateRank > existingRank) {
         store.hireAdvisor(best, seat)
       } else {
@@ -594,6 +609,7 @@ export function runCampaign(
   setHeadless(true)
   setSimIncomeMult(cfg.incomeMult ?? 1)
   setSimOffer(cfg.solo?.advisor ?? null)
+  setSimOfferIncluded(cfg.measure ?? null)
   setSimHeirs(cfg.solo ? { trait: cfg.solo.trait, inherit: cfg.solo.inherit } : null)
   try {
     return playCampaign(hours, cfg, probe, atSuccession)
@@ -602,6 +618,7 @@ export function runCampaign(
     setHeadless(false)
     setSimIncomeMult(1)
     setSimOffer(null)
+    setSimOfferIncluded(null)
     setSimHeirs(null)
   }
 }

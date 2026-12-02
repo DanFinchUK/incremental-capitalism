@@ -4,7 +4,7 @@ import { ADVISORS, ADVISORS_BY_ID, type AdvisorDef, type AdvisorRole, type Campa
 import { pickEventRarity, type EventRarity } from '../data/events'
 import type { Sector } from '../data/items'
 import type { ModifierSource } from './modifiers'
-import { simOffer } from '../utils/simOffer'
+import { simOffer, simOfferIncluded } from '../utils/simOffer'
 
 export interface AdvisorInstance {
   uid: string
@@ -286,5 +286,8 @@ export function rollAdvisorOffer(rng: () => number, internsOff = false, skip: (a
     if (pool.length === 0) continue
     offer.push(pool[Math.min(pool.length - 1, Math.floor(rng() * pool.length))].id)
   }
+  // The sim's mixed-office runs: the advisor being measured is always among them
+  const included = simOfferIncluded()
+  if (included && !offer.includes(included)) offer[Math.max(0, offer.length - 1)] = included
   return offer
 }

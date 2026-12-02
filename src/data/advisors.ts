@@ -56,6 +56,13 @@ export interface AdvisorDef {
   buyer?: 'jobs' | 'businesses'
   // Extra income per advisor in the office who has this role
   roleBonus?: { role: AdvisorRole; incomePerAdvisor: number }
+  // More room in the family office while they're on staff: office seats and
+  // PA chairs (scaled by a PA's standing, like any effect)
+  room?: { officeSeats?: number; paChairs?: number }
+  // Share of every advisor's upkeep (their cut of income, or their mark-up on
+  // purchases) waived while they're on staff. Shares add up, to at most
+  // UPKEEP_CUT_CAP (engine/office.ts); a PA's standing scales it
+  upkeepCut?: number
   campaign?: Campaign
 }
 
@@ -508,12 +515,13 @@ export const ADVISORS: ReadonlyArray<AdvisorDef> = [
     family: 'financeTeam',
     rarity: 'common',
     roles: ['finance'],
-    effectText: '+10% income for each Finance advisor in the office, themselves included. Only the best Finance bonus counts.',
+    effectText: 'Clears a desk in the back office: one more office seat, and the whole office costs 15% less to keep.',
     costText: 'Takes 1% of all income.',
     hireFeeShare: FEE.common,
     mods: {},
     upkeep: { incomeDrain: 0.01 },
-    roleBonus: { role: 'finance', incomePerAdvisor: 0.1 }
+    room: { officeSeats: 1 },
+    upkeepCut: 0.15
   },
   {
     id: 'head-of-finance',
@@ -521,12 +529,13 @@ export const ADVISORS: ReadonlyArray<AdvisorDef> = [
     family: 'financeTeam',
     rarity: 'rare',
     roles: ['finance'],
-    effectText: '+20% income for each Finance advisor in the office, themselves included. Only the best Finance bonus counts.',
+    effectText: 'Redraws the floor plan: two more office seats, and the whole office costs 25% less to keep.',
     costText: 'Takes 1% of all income.',
     hireFeeShare: FEE.rare,
     mods: {},
     upkeep: { incomeDrain: 0.01 },
-    roleBonus: { role: 'finance', incomePerAdvisor: 0.2 }
+    room: { officeSeats: 2 },
+    upkeepCut: 0.25
   },
   {
     id: 'group-cfo',
@@ -534,12 +543,13 @@ export const ADVISORS: ReadonlyArray<AdvisorDef> = [
     family: 'financeTeam',
     rarity: 'legendary',
     roles: ['finance'],
-    effectText: '+35% income for each Finance advisor in the office, themselves included. Only the best Finance bonus counts.',
+    effectText: 'Restructures the whole operation: one more office seat, one more PA chair, and the whole office costs 35% less to keep.',
     costText: 'Takes 2% of all income.',
     hireFeeShare: FEE.legendary,
     mods: {},
     upkeep: { incomeDrain: 0.02 },
-    roleBonus: { role: 'finance', incomePerAdvisor: 0.35 }
+    room: { officeSeats: 1, paChairs: 1 },
+    upkeepCut: 0.35
   },
   {
     id: 'sommelier',

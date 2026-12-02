@@ -170,13 +170,36 @@ export function campaignSource(campaign: Campaign, campaignMs: number): Modifier
 // A PA works as their promoted advisor, scaled by any honours; pay follows
 // Promotions and honours are earned in a PA chair, but kept wherever the
 // advisor sits afterwards: they've earned them
-function sourcesFor(def: AdvisorDef, inst: AdvisorInstance): ModifierSource[] {
+function sourcesFor(def: AdvisorDef, inst: AdvisorInstance): { mods: ModifierSource; upkeep: ModifierSource; upkeepCut: number } {
   const standing = paStanding(inst)
-  if (!standing) return [def.mods, def.upkeep]
-  return [scaleSource(standing.def.mods, standing.scale), scaleSource(standing.def.upkeep, standing.scale)]
+  if (!standing) return { mods: def.mods, upkeep: def.upkeep, upkeepCut: def.upkeepCut ?? 0 }
+  return {
+    mods: scaleSource(standing.def.mods, standing.scale),
+    upkeep: scaleSource(standing.def.upkeep, standing.scale),
+    upkeepCut: (standing.def.upkeepCut ?? 0) * standing.scale
+  }
 }
 
+// The most of the office's upkeep the finance team can waive between them
+export const UPKEEP_CUT_CAP = 0.6
+
 // Every modifier source the office contributes, PAs and open seats alike
+// The extra office seats and PA chairs a set of staff bring, each scaled by
+// a PA's standing like any effect, rounded down
+export function officeRoom(staff: ReadonlyArray<AdvisorInstance>): { officeSeats: number; paChairs: number } {
+  let officeSeats = 0
+  let paChairs = 0
+  for (const inst of staff) {
+    const standing = paStanding(inst)
+    const role = standing?.def ?? ADVISORS_BY_ID[inst.advisorId]
+    if (!role?.room) continue
+    const scale = standing?.scale ?? 1
+    officeSeats += (role.room.officeSeats ?? 0) * scale
+    paChairs += (role.room.paChairs ?? 0) * scale
+  }
+  return { officeSeats: Math.floor(officeSeats + 1e-9), paChairs: Math.floor(paChairs + 1e-9) }
+}
+
 // Who an advisor is now: a PA promoted up their family holds the role above
 // (a PFI Consultant becomes the Privatisation Campaigner), and runs its
 // campaign and its role bonus
@@ -199,11 +222,16 @@ export function officeModifierSources(advisors: ReadonlyArray<AdvisorInstance>):
 // sits where and how long they've served, not on campaign time
 export function officeStaffSources(advisors: ReadonlyArray<AdvisorInstance>): ModifierSource[] {
   const sources: ModifierSource[] = []
+  const upkeeps: ModifierSource[] = []
+  let upkeepCut = 0
   const bestRoleBonus = new Map<AdvisorRole, number>()
   for (const inst of advisors) {
     const def = ADVISORS_BY_ID[inst.advisorId]
     if (!def) continue
-    sources.push(...sourcesFor(def, inst))
+    const own = sourcesFor(def, inst)
+    sources.push(own.mods)
+    upkeeps.push(own.upkeep)
+    upkeepCut += own.upkeepCut
     const role = advisorRole(inst) ?? def
     if (role.roleBonus) {
       const best = bestRoleBonus.get(role.roleBonus.role) ?? 0
@@ -217,6 +245,9 @@ export function officeStaffSources(advisors: ReadonlyArray<AdvisorInstance>): Mo
     const mult = 1 + perAdvisor * count
     sources.push({ businessMult: mult, clickMult: mult })
   }
+  // The finance team's cuts add up rather than compound, to a cap
+  const kept = 1 - Math.min(UPKEEP_CUT_CAP, upkeepCut)
+  for (const upkeep of upkeeps) sources.push(kept === 1 ? upkeep : scaleSource(upkeep, kept))
   return sources
 }
 

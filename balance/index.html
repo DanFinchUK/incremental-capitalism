@@ -148,6 +148,7 @@ details p, details li { color: var(--ink-soft); }
 
   <nav class="tabs" role="tablist" aria-label="View">
     <button type="button" role="tab" id="tab-rankings" aria-controls="rankings" aria-selected="true">Rankings</button>
+    <button type="button" role="tab" id="tab-mixed" aria-controls="rankings" aria-selected="false">In an office</button>
     <button type="button" role="tab" id="tab-favour" aria-controls="rankings" aria-selected="false">Favoured families</button>
     <button type="button" role="tab" id="tab-copies" aria-controls="copies" aria-selected="false">Copies</button>
   </nav>
@@ -164,6 +165,7 @@ details p, details li { color: var(--ink-soft); }
   <p class="version-note" id="version-note"></p>
 
   <section id="rankings" class="view" role="tabpanel" aria-labelledby="tab-rankings">
+    <p class="lede" id="mixed-lede" hidden>The overall rating. The real game, introductions and heirs as they come, except that every introduction includes this advisor, and the bot takes them whenever the office holds none of their family, then keeps them. Everyone else in the office is whoever turned up, so it shows what this advisor adds next to the rest, against the same bot with ordinary introductions. <strong>Alone</strong> is the same advisor's worth with nothing else on offer.</p>
     <p class="lede" id="favour-lede" hidden>The real game, introductions and heirs as they come, with the bot taking this family's advisors whenever one is offered, against the same bot favouring no family. It shows what chasing a family is worth once the office also has to hold whatever else turns up. <strong>Holds</strong> is how many of the family the office had on average.</p>
     <div class="controls">
       <label class="control"><span>Compare with</span><select id="compare"></select></label>
@@ -233,6 +235,7 @@ details p, details li { color: var(--ink-soft); }
     <ul>
       <li><strong>Heir and inherited traits:</strong> every heir the game drafts carries the trait being measured. The draft still happens and the bot still picks an heir.</li>
       <li><strong>Advisors:</strong> every introduction offers only the advisor being measured. Introductions still come when ordeals are won, the bot takes the advisor or turns them down, and the office empties at retirement as usual. In <strong>Rankings</strong> it holds one of the family at a time; in <strong>Copies</strong> it takes them until it holds that many, and <em>held</em> shows how many it really had.</li>
+      <li><strong>In an office:</strong> every introduction is rolled as usual, then the advisor being measured takes the last place on it if they aren't already there. The bot takes them whenever it holds none of their family, keeps them, and otherwise runs the office as usual; the baseline is the same bot with ordinary introductions.</li>
       <li><strong>Favoured families:</strong> nothing is fixed but the seeds. The bot takes an advisor of the favoured family whenever one is offered, and otherwise plays as usual; the baseline is the same bot favouring nobody.</li>
       <li><strong>Baseline:</strong> heirs with no traits, and every introduction turned down (for favoured families, see above).</li>
       <li><strong>Worth</strong> reads the time saved against runs with all income multiplied by 1.1, 1.25, 1.5, 2 and 3. That multiplier isn't in the game: it is the ruler, so worth x2 saves as much time as doubling all income would. <strong>Time saved</strong> is against the baseline, seed by seed, with one standard error beside it.</li>
@@ -251,12 +254,13 @@ details p, details li { color: var(--ink-soft); }
 
 <script>
 (() => {
-  const KIND = { advisor: 'Advisor', trait: 'Heir trait', inherited: 'Inherited', income: 'Yardstick', favour: 'Family' }
+  const KIND = { advisor: 'Advisor', trait: 'Heir trait', inherited: 'Inherited', income: 'Yardstick', favour: 'Family', mixed: 'Advisor' }
   const $ = (id) => document.getElementById(id)
   const els = { version: $('version'), compare: $('compare'), to: $('to'), kind: $('kind'), find: $('find') }
   let ledger = null
   let sort = { key: 'worth', dir: -1 }
-  // The rankings table shows one set of runs: singles ('') or favoured families ('favour-')
+  // The rankings table shows one set of runs: singles (''), advisors in an
+  // office ('mixed-') or favoured families ('favour-')
   let set = ''
 
   const pct = (x) => `${x >= 0 ? '+' : ''}${(100 * x).toFixed(1)}%`
@@ -312,6 +316,8 @@ details p, details li { color: var(--ink-soft); }
     const before = els.compare.value && comparable(els.compare.value) ? runOf(els.compare.value, set + to) : null
     const now = ranked(run)
     const then = ranked(before)
+    // In an office: each advisor's worth alone, from the same version's singles
+    const alone = set === 'mixed-' ? ranked(runOf(els.version.value, to)) : null
     const v = ledger.versions.find((x) => x.version === els.version.value)
 
     $('version-note').textContent = v
@@ -363,7 +369,15 @@ details p, details li { color: var(--ink-soft); }
       }
       cell(isYard ? '' : String(r.rank), 'num')
       cell(nameOf(r), 'name')
-      cell(r.kind === 'favour' && r.held !== undefined ? `Holds ${r.held.toFixed(1)}` : KIND[r.kind] || r.kind, 'kind')
+      const solo = alone && r.of ? alone.get(r.of) : null
+      cell(
+        r.kind === 'favour' && r.held !== undefined
+          ? `Holds ${r.held.toFixed(1)}`
+          : r.kind === 'mixed'
+            ? (solo ? `Alone ${times(solo.worth)}` : 'Advisor')
+            : KIND[r.kind] || r.kind,
+        'kind'
+      )
       cell(times(r.worth), 'num')
       const bar = cell('', 'bar')
       const track = document.createElement('div')
@@ -412,14 +426,19 @@ details p, details li { color: var(--ink-soft); }
       lede.replaceChildren(
         'Played to ',
         to === 'duke' ? 'Duke' : 'the first class 9',
-        set ? ', favouring ' : ', ',
+        set === 'favour-' ? ', favouring ' : set === 'mixed-' ? ', in a real office, ' : ', ',
         Object.assign(document.createElement('strong'), { textContent: nameOf(top) }),
         ` is worth the most (${times(top.worth)} income) and `,
         Object.assign(document.createElement('strong'), { textContent: nameOf(bottom) }),
         ` the least (${times(bottom.worth)}). ${useless} of ${all.length} are worth under x1.05.`
       )
     } else {
-      $('lede').textContent = set ? 'This version has no favoured-family runs of that length.' : 'This version has no runs of that length yet.'
+      $('lede').textContent =
+        set === 'favour-'
+          ? 'This version has no favoured-family runs of that length.'
+          : set === 'mixed-'
+            ? 'This version has no runs of advisors in an office of that length.'
+            : 'This version has no runs of that length yet.'
     }
     for (const btn of document.querySelectorAll('th button')) {
       btn.setAttribute('aria-sort', btn.dataset.sort === sort.key ? (sort.dir < 0 ? 'descending' : 'ascending') : 'none')
@@ -582,14 +601,15 @@ details p, details li { color: var(--ink-soft); }
   }
 
   function showView(name) {
-    const tab = name === 'copies' || name === 'favour' ? name : 'rankings'
+    const tab = ['copies', 'favour', 'mixed'].includes(name) ? name : 'rankings'
     const view = tab === 'copies' ? 'copies' : 'rankings'
     for (const id of ['rankings', 'copies']) $(id).hidden = id !== view
-    for (const id of ['rankings', 'favour', 'copies']) $(`tab-${id}`).setAttribute('aria-selected', String(id === tab))
-    // The favoured families share the rankings table
-    const nextSet = tab === 'favour' ? 'favour-' : ''
+    for (const id of ['rankings', 'mixed', 'favour', 'copies']) $(`tab-${id}`).setAttribute('aria-selected', String(id === tab))
+    // Advisors in an office and the favoured families share the rankings table
+    const nextSet = tab === 'favour' ? 'favour-' : tab === 'mixed' ? 'mixed-' : ''
     $('favour-lede').hidden = tab !== 'favour'
-    $('kind-control').hidden = tab === 'favour'
+    $('mixed-lede').hidden = tab !== 'mixed'
+    $('kind-control').hidden = tab !== 'rankings'
     if (nextSet !== set) {
       set = nextSet
       render()
@@ -597,6 +617,7 @@ details p, details li { color: var(--ink-soft); }
     if (location.hash.slice(1) !== tab) history.replaceState(null, '', tab === 'rankings' ? location.pathname : `#${tab}`)
   }
   $('tab-rankings').addEventListener('click', () => showView('rankings'))
+  $('tab-mixed').addEventListener('click', () => showView('mixed'))
   $('tab-favour').addEventListener('click', () => showView('favour'))
   $('tab-copies').addEventListener('click', () => showView('copies'))
   window.addEventListener('hashchange', () => showView(location.hash.slice(1)))

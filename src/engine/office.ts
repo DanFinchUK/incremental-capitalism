@@ -196,26 +196,31 @@ export function officeRoom(staff: ReadonlyArray<AdvisorInstance>): { officeSeats
 // Who an advisor is now: a PA promoted up their family holds the role above
 // (a PFI Consultant becomes the Privatisation Campaigner), and runs its
 // campaign and its role bonus
+// Kept by who they are and how long they've served, all a role depends on:
+// the office asks for every advisor's role every second
+const roles = new Map<string, AdvisorDef | undefined>()
 export function advisorRole(inst: AdvisorInstance): AdvisorDef | undefined {
-  return paStanding(inst)?.def ?? ADVISORS_BY_ID[inst.advisorId]
+  const key = `${inst.advisorId}/${inst.servedGenerations}`
+  if (roles.has(key)) return roles.get(key)
+  const role = paStanding(inst)?.def ?? ADVISORS_BY_ID[inst.advisorId]
+  roles.set(key, role)
+  return role
 }
 
 export function officeModifierSources(advisors: ReadonlyArray<AdvisorInstance>): ModifierSource[] {
+  return [...officeStaffSources(advisors), ...officeCampaignSources(advisors)]
+}
+
+// Everything the office brings but its campaigns: this depends only on who
+// sits where and how long they've served, not on campaign time
+export function officeStaffSources(advisors: ReadonlyArray<AdvisorInstance>): ModifierSource[] {
   const sources: ModifierSource[] = []
-  // Campaigners for the same cause pool their time: the cap is shared, so
-  // duplicates reach it sooner rather than doubling it.
-  const campaignTime = new Map<string, { campaign: Campaign; ms: number }>()
   const bestRoleBonus = new Map<AdvisorRole, number>()
   for (const inst of advisors) {
     const def = ADVISORS_BY_ID[inst.advisorId]
     if (!def) continue
     sources.push(...sourcesFor(def, inst))
     const role = advisorRole(inst) ?? def
-    if (role.campaign) {
-      const pooled = campaignTime.get(role.id) ?? { campaign: role.campaign, ms: 0 }
-      pooled.ms += inst.campaignMs
-      campaignTime.set(role.id, pooled)
-    }
     if (role.roleBonus) {
       const best = bestRoleBonus.get(role.roleBonus.role) ?? 0
       bestRoleBonus.set(role.roleBonus.role, Math.max(best, role.roleBonus.incomePerAdvisor))
@@ -228,10 +233,24 @@ export function officeModifierSources(advisors: ReadonlyArray<AdvisorInstance>):
     const mult = 1 + perAdvisor * count
     sources.push({ businessMult: mult, clickMult: mult })
   }
-  for (const { campaign, ms } of campaignTime.values()) {
-    sources.push(campaignSource(campaign, ms))
-  }
   return sources
+}
+
+// Campaigners for the same cause pool their time: the cap is shared, so
+// duplicates reach it sooner rather than doubling it.
+export function officeCampaignSources(advisors: ReadonlyArray<AdvisorInstance>): ModifierSource[] {
+  const campaignTime = new Map<string, { campaign: Campaign; ms: number }>()
+  for (const inst of advisors) {
+    const def = ADVISORS_BY_ID[inst.advisorId]
+    if (!def) continue
+    const role = advisorRole(inst) ?? def
+    if (role.campaign) {
+      const pooled = campaignTime.get(role.id) ?? { campaign: role.campaign, ms: 0 }
+      pooled.ms += inst.campaignMs
+      campaignTime.set(role.id, pooled)
+    }
+  }
+  return [...campaignTime.values()].map(({ campaign, ms }) => campaignSource(campaign, ms))
 }
 
 // The allowance family only does anything while playing without tapping, so

@@ -1,7 +1,6 @@
 import { BUSINESSES, BUSINESSES_BY_ID, JOBS, JOBS_BY_ID, SYNERGY_JOB_FOR_BUSINESS, type BusinessDef, type ItemKind, type JobDef } from '../data/items'
 import { GATE_NET_WORTH, SOCIAL_CLASSES, type SocialClassDef } from '../data/classes'
 import { NEUTRAL_MODIFIERS, type Modifiers } from './modifiers'
-import { LADDER_TRIAL } from '../data/trial'
 import {
   MILESTONE_BASE_STEP,
   MILESTONE_STEP_PER_DEREGULATION_RANK,
@@ -21,10 +20,9 @@ const MILESTONES_ELITE: ReadonlyArray<number> = [3, 5, 10, 20, 35, 100, 200]
 // one point per gate past the bloodline's best (legacyForRetiring in
 // engine/bosses.ts), so each new gate makes the family about as much stronger
 // as the next gate is harder. That keeps the gate past the family's best easy
-// for the next heir (see docs/pacing.md).
-// On the ladder trial (data/trial.ts) a class is a rung apart and each point
-// is worth x3.4, fitted with the pacing sim
-export const LEGACY_INCOME_PER_POINT = LADDER_TRIAL ? 3.4 : 4.5
+// for the next heir (see docs/pacing.md). Classes sit a rung apart, and x3.4
+// was fitted with the pacing sim.
+export const LEGACY_INCOME_PER_POINT = 3.4
 // Share of the retiring run's net worth the heir starts with as cash.
 export const HEIR_INHERITANCE_SHARE = 0.05
 // Each rung of the item ladder is worth about a hundred times the one before,
@@ -118,16 +116,26 @@ export function milestoneProgress(owned: number, scaleFactor: number): Milestone
   return { reachedCount, prevMilestone, nextMilestone, progress }
 }
 
+// The step's powers, kept for the last step asked about: one step holds for
+// a whole generation, and this runs for every item whenever income is worked
+// out
+let powersOf = NaN
+let powers: number[] = []
+
 export function milestoneMultiplier(owned: number, scaleFactor: number, deregulationRank: number, stepBonus = 0): number {
-  // Counted here rather than through milestoneProgress: this runs for every
-  // item whenever income is worked out
+  // Counted here rather than through milestoneProgress, for speed
+  const milestones = itemMilestones(scaleFactor)
   let reachedCount = 0
-  for (const m of itemMilestones(scaleFactor)) if (owned >= m) reachedCount += 1
+  while (reachedCount < milestones.length && owned >= milestones[reachedCount]) reachedCount += 1
   if (reachedCount === 0) {
     return 1
   }
   const step = MILESTONE_BASE_STEP + MILESTONE_STEP_PER_DEREGULATION_RANK * deregulationRank + stepBonus
-  return Math.pow(step, reachedCount)
+  if (!Object.is(step, powersOf)) {
+    powersOf = step
+    powers = []
+  }
+  return (powers[reachedCount] ??= Math.pow(step, reachedCount))
 }
 
 export function seriesCost(

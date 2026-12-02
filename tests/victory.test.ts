@@ -12,7 +12,7 @@ const T0 = 1_000_000
 // Wins gate 1 the way a player would: unlock it, start the fight, tap
 function winGate1(store: ReturnType<typeof useGameStore>, t: number): number {
   store.addDebugMoney(gateThreshold(1) * 1.1, t)
-  store.jobsPurchased['21'] = 3
+  store.jobsPurchased = { ...store.jobsPurchased, '21': 3 }
   store.tick(t)
   store.startBossAttempt()
   for (let i = 0; i < 60; i++) store.manualClick(t + 10 + i * 20)
@@ -57,7 +57,7 @@ describe('beating a boss', () => {
     expect(wrapper.find('h2').text()).toContain(boss.title)
     expect(text).toContain(boss.victoryText)
     expect(text.indexOf(boss.victoryText)).toBeLessThan(text.indexOf('Class pyramid'))
-    expect(wrapper.find('[data-testid="victory-unlocks"]').text()).toMatch(/new (jobs|businesses)/i)
+    expect(wrapper.find('[data-testid="victory-unlocks"]').text()).toMatch(/new (jobs?|business(es)?)\b/i)
     const pyramid = wrapper.find('details[data-testid="class-pyramid"]')
     expect(pyramid.exists()).toBe(true)
     expect(pyramid.attributes('open')).toBeUndefined()

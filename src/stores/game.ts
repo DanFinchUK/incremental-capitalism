@@ -1,6 +1,6 @@
 import { forPlaystyle } from '../utils/playstyle'
 import type { SfxKind, SfxOptions } from '../engine/audio'
-import { computed, markRaw, ref } from 'vue'
+import { computed, markRaw, ref, shallowRef, triggerRef } from 'vue'
 import { defineStore } from 'pinia'
 import {
   BUSINESSES,
@@ -54,6 +54,7 @@ import {
   type IncomeDeltaQuote,
   type OfflineCatchUpResult
 } from '../engine/economy'
+import { UI_PARTS, mergeUiParts, partDue, type UiPart, type UiRevealState } from '../engine/uiParts'
 import {
 
   createInitialSceneState,
@@ -62,10 +63,9 @@ import {
   type PersistedSceneState
 } from '../engine/migration'
 import { SOCIAL_CLASSES } from '../data/classes'
-import { LADDER_TRIAL } from '../data/trial'
-import { ACTIVE_TUNING, MAX_SAVES, NEXT_SCENARIO_AT_LOAD, activeKey, addSlot, adoptOrphans, claimSeat, noteActiveSummary, readIndex, removeSlot, residentSlot, residentSlotId, setActiveSlot, syncResident, setSlotSummary, slotPrefix, type SaveIndex, type SaveSummary, type Tuning } from '../data/saveSlots'
+import { MAX_SAVES, NEXT_SCENARIO_AT_LOAD, activeKey, addSlot, adoptOrphans, claimSeat, noteActiveSummary, readIndex, removeSlot, residentSlot, residentSlotId, setActiveSlot, syncResident, setSlotSummary, slotPrefix, type SaveIndex, type SaveSummary } from '../data/saveSlots'
 import { readProfile, writeProfile } from '../engine/profile'
-import { stateWritesPaused } from '../utils/stateWrites'
+import { headless } from '../utils/headless'
 import { simIncomeSources } from '../utils/simIncome'
 import { reloadPage } from '../utils/reloadPage'
 import { awardMultiplier, awardsHeld, awardText, type Award } from '../engine/awards'
@@ -86,7 +86,7 @@ import {
 } from '../engine/telemetry'
 import { formatClock, formatCurrency, formatDuration, formatMultiplier } from '../utils/format'
 import { bossForGate, conditionTarget, conditionTextFor, itemCostCeiling, legacyForRetiring } from '../engine/bosses'
-import { combineModifiers, type ModifierSource } from '../engine/modifiers'
+import { combineModifiers, sameModifiers, type ModifierSource, type Modifiers } from '../engine/modifiers'
 import { generateSurname, heirName, rollHeirChoices, type Heir } from '../data/heirs'
 import { createPlayLogModule } from './modules/playLog'
 import { loadPlayLog, readPlayLog, withPlayLog } from '../engine/playLog'
@@ -188,8 +188,12 @@ export const useGameStore = defineStore('game', () => {
 
   const money = ref<number>(initial.money)
   const spentThisRun = ref<number>(initial.spentThisRun)
-  const jobsPurchased = ref<Record<string, number>>(initial.jobsPurchased)
-  const businessesOwned = ref<Record<string, number>>(initial.businessesOwned)
+  // What's owned. Plain objects, replaced whole on every purchase rather than
+  // changed in place: income, the item lists and the bot read every entry
+  // after each purchase, and reading them through Vue cost several times as
+  // much. Change them only by assigning a new object.
+  const jobsPurchased = shallowRef<Record<string, number>>(initial.jobsPurchased)
+  const businessesOwned = shallowRef<Record<string, number>>(initial.businessesOwned)
   const legacyPoints = ref<number>(initial.legacyPoints)
   const legacySpent = ref<number>(initial.legacySpent)
   const perks = ref<PerkRanks>(initial.perks)
@@ -230,11 +234,16 @@ export const useGameStore = defineStore('game', () => {
   const introSeen = ref<boolean>(initial.introSeen)
   const introOpen = ref<boolean>(!initial.introSeen)
   const tradingDeskCollapsed = ref<boolean>(initial.tradingDeskCollapsed)
+  // Parts of the screen shown so far: a brand new player meets each once it has a use
+  const uiShown = ref<UiPart[]>(initial.uiShown)
   const lastUpdate = ref<number | null>(initial.lastUpdate)
 
   // Runtime state
   const nowMs = ref<number>(Date.now())
-  const telemetry = ref<TelemetryState>(createTelemetryState(nowMs.value, initial.money))
+  // Plain, not deep-reactive: it changes with every pound credited, and going
+  // through Vue for each of those writes was a sixth of the sim's time. Vue
+  // hears of each change once, through triggerRef
+  const telemetry = shallowRef<TelemetryState>(markRaw(createTelemetryState(nowMs.value, initial.money)))
   const lastTickMs = ref<number | null>(null)
   const lastSavedMs = ref<number>(0)
   const lastAutoBuyAt = ref<number>(0)
@@ -332,18 +341,13 @@ export const useGameStore = defineStore('game', () => {
   // Everything lasting: traits, the office, achievements and titles
   // Jobs and Businesses held at 1,000 (market dominance): each adds a quarter
   // to all income
-  // What's owned, as plain copies taken once per purchase: income and the
-  // counts below read every item, and reading the store's own lists through
-  // Vue costs several times as much
-  const ownedJobs = computed(() => ({ ...jobsPurchased.value }))
-  const ownedBusinesses = computed(() => ({ ...businessesOwned.value }))
   const dominanceHeld = computed(
     () =>
-      Object.values(ownedJobs.value).filter((n) => n >= DOMINANCE_AT).length +
-      Object.values(ownedBusinesses.value).filter((n) => n >= DOMINANCE_AT).length
+      Object.values(jobsPurchased.value).filter((n) => n >= DOMINANCE_AT).length +
+      Object.values(businessesOwned.value).filter((n) => n >= DOMINANCE_AT).length
   )
-  // King's Awards, on the ladder trial only
-  const awards = computed(() => (LADDER_TRIAL ? awardsHeld(ownedJobs.value, ownedBusinesses.value) : []))
+  // King's Awards
+  const awards = computed(() => awardsHeld(jobsPurchased.value, businessesOwned.value))
   let awardKeys = new Set<string>()
   // Announces an award newly earned (quiet: just take note, as on loading)
   function noteAwards(quiet = false): void {
@@ -354,6 +358,9 @@ export const useGameStore = defineStore('game', () => {
     awardKeys = new Set(now.map(key))
     if (!quiet && fresh.length > 0) announce(awardText(fresh[fresh.length - 1]))
   }
+  // Apart from the rest: these change only at a succession, the rest (the
+  // office's campaigns) every second
+  const bloodlineSources = computed(() => bloodlineTraitSources(familyTree.value, heir.value))
   const lastingSources = computed(() => {
     const held = dominanceHeld.value
     const dominance = held > 0 ? [{ businessMult: dominanceMultiplier(held), clickMult: dominanceMultiplier(held) }] : []
@@ -361,7 +368,7 @@ export const useGameStore = defineStore('game', () => {
     const awarded = won > 0 ? [{ businessMult: awardMultiplier(won), clickMult: awardMultiplier(won) }] : []
     return [
       ...awarded,
-      ...bloodlineTraitSources(familyTree.value, heir.value),
+      ...bloodlineSources.value,
       ...office.officeSources.value,
       achievementSource(achievements.value.length),
       titleSource(titles.value),
@@ -369,10 +376,15 @@ export const useGameStore = defineStore('game', () => {
       ...simIncomeSources()
     ]
   })
-  const baseModifiers = computed(() => combineModifiers(lastingSources.value))
-  const modifiers = computed(() =>
-    favourSources.value.length > 0 ? combineModifiers([...lastingSources.value, ...favourSources.value]) : baseModifiers.value
-  )
+  const baseModifiers = computed((last?: Modifiers) => {
+    const next = combineModifiers(lastingSources.value)
+    return last && sameModifiers(last, next) ? last : next
+  })
+  const modifiers = computed((last?: Modifiers) => {
+    const next =
+      favourSources.value.length > 0 ? combineModifiers([...lastingSources.value, ...favourSources.value]) : baseModifiers.value
+    return last && sameModifiers(last, next) ? last : next
+  })
   const bloodlineDeepestGate = computed(() =>
     currentBloodlineRecords(familyTree.value).reduce((max, r) => Math.max(max, r.deepestGate), 0)
   )
@@ -538,8 +550,8 @@ export const useGameStore = defineStore('game', () => {
   const clickBuffMult = computed(() => (activeClickBuff.value?.mult ?? 1) * twist.value.clickPayMult)
   // Everything income depends on but Hustle, which moves with every tap
   const economyBase = computed<Omit<EconomySnapshotInput, 'hustleMultiplier'>>(() => ({
-    jobsPurchased: ownedJobs.value,
-    businessesOwned: ownedBusinesses.value,
+    jobsPurchased: jobsPurchased.value,
+    businessesOwned: businessesOwned.value,
     legacyPoints: legacyPoints.value,
     classLevel: classLevel.value,
     deregulationRank: perks.value.deregulation,
@@ -649,14 +661,15 @@ export const useGameStore = defineStore('game', () => {
 
   function buildVisibleList<T extends { id: string; baseCost: number }>(
     items: ReadonlyArray<T>,
-    owned: Readonly<Record<string, number>>,
+    // '1' for each item owned at all, in order (heldOf)
+    held: string,
     seen: Readonly<Record<string, boolean>>,
     prefix: string
   ): VisibleRow<T>[] {
     const rows: VisibleRow<T>[] = []
     for (let i = 0; i < items.length; i++) {
       const item = items[i]
-      const unlocked = i === 0 || Boolean(seen[item.id]) || (owned[items[i - 1].id] ?? 0) > 0 || (owned[item.id] ?? 0) > 0
+      const unlocked = i === 0 || Boolean(seen[item.id]) || held[i - 1] === '1' || held[i] === '1'
       if (unlocked && item.baseCost <= costCeiling.value) {
         rows.push({ mode: 'revealed', item })
         continue
@@ -671,12 +684,37 @@ export const useGameStore = defineStore('game', () => {
     return rows
   }
 
-  const visibleJobs = computed<VisibleRow<JobDef>[]>(() =>
-    buildVisibleList(JOBS, jobsPurchased.value, seenItems.value.jobs, 'job')
-  )
-  const visibleBusinesses = computed<VisibleRow<BusinessDef>[]>(() =>
-    buildVisibleList(BUSINESSES, businessesOwned.value, seenItems.value.businesses, 'biz')
-  )
+  // The same rows as last time come back as the same list, so what reads
+  // them (the cards, the seen record) isn't worked out again after every
+  // purchase
+  function sameRows<T>(a: VisibleRow<T>[] | undefined, b: VisibleRow<T>[]): boolean {
+    if (!a || a.length !== b.length) return false
+    for (let i = 0; i < a.length; i++) {
+      const x = a[i]
+      const y = b[i]
+      if (x.mode !== y.mode || x.item !== y.item) return false
+      if (x.mode === 'gated' && y.mode === 'gated' && (x.key !== y.key || x.bossTitle !== y.bossTitle)) return false
+      if (x.mode === 'teaser' && y.mode === 'teaser' && x.key !== y.key) return false
+    }
+    return true
+  }
+  // Which items are owned at all: the lists only change when one of these
+  // does, not with every unit bought
+  const heldOf = (items: ReadonlyArray<{ id: string }>, owned: Readonly<Record<string, number>>) => {
+    let held = ''
+    for (const item of items) held += (owned[item.id] ?? 0) > 0 ? '1' : '0'
+    return held
+  }
+  const jobsHeld = computed(() => heldOf(JOBS, jobsPurchased.value))
+  const businessesHeld = computed(() => heldOf(BUSINESSES, businessesOwned.value))
+  const visibleJobs = computed<VisibleRow<JobDef>[]>((last) => {
+    const rows = buildVisibleList(JOBS, jobsHeld.value, seenItems.value.jobs, 'job')
+    return sameRows(last, rows) ? last! : rows
+  })
+  const visibleBusinesses = computed<VisibleRow<BusinessDef>[]>((last) => {
+    const rows = buildVisibleList(BUSINESSES, businessesHeld.value, seenItems.value.businesses, 'biz')
+    return sameRows(last, rows) ? last! : rows
+  })
 
   function snapshotPersisted(ts: number): PersistedSceneState {
     return {
@@ -717,6 +755,7 @@ export const useGameStore = defineStore('game', () => {
       muted: muted.value,
       introSeen: introSeen.value,
       tradingDeskCollapsed: tradingDeskCollapsed.value,
+      uiShown: mergeUiParts(uiShown.value, uiDue.value),
       favours: favours.value,
       dynastyMs: dynastyMs.value,
       dynastyComplete: dynastyComplete.value,
@@ -734,7 +773,7 @@ export const useGameStore = defineStore('game', () => {
     // anything worth keeping); until then there is nothing of theirs to save
     if (activeSlotId.value === null && !census.value && familyHasBegun()) claimFamilySeat(ts)
     // The sim never reads the save, profile or menu back mid-campaign
-    if (stateWritesPaused()) return
+    if (headless()) return
     const key = activeKey('state')
     try {
       if (key) localStorage.setItem(key, serializeState(snapshotPersisted(ts)))
@@ -786,6 +825,7 @@ export const useGameStore = defineStore('game', () => {
     muted.value = s.muted
     introSeen.value = introSeen.value || s.introSeen
     tradingDeskCollapsed.value = s.tradingDeskCollapsed
+    uiShown.value = mergeUiParts(uiShown.value, s.uiShown)
     // A scenario that settles tapping for the dynasty keeps its rule
     if (scenarioDef.value.noTap === undefined) noTap.value = s.noTap
   }
@@ -806,21 +846,20 @@ export const useGameStore = defineStore('game', () => {
         noTap: scenarioDef.value.noTap === undefined ? noTap.value : (before.settings?.noTap ?? false),
         muted: muted.value,
         introSeen: introSeen.value,
-        tradingDeskCollapsed: tradingDeskCollapsed.value
+        tradingDeskCollapsed: tradingDeskCollapsed.value,
+        uiShown: mergeUiParts(uiShown.value, uiDue.value, before.settings?.uiShown ?? [])
       }
     })
     return playedMs
   }
 
   // Save slots (data/saveSlots.ts): the menu's list of families, at most one
-  // in residence. Playing another, or beginning one with another tuning,
-  // saves this one and reloads into it.
+  // in residence. Playing another saves this one and reloads into it.
   const saveIndex = ref<SaveIndex>(readIndex())
   const activeSlotId = ref<string | null>(residentSlotId())
   const hasFamily = computed(() => activeSlotId.value !== null)
   const seatsFull = computed(() => saveIndex.value.slots.length >= MAX_SAVES)
   const canAddSave = computed(() => !seatsFull.value)
-  const familyTuning = ACTIVE_TUNING
 
   // Every seat's family as the menu shows it: one not played since summaries
   // began (as saves from before seats) reads its own save
@@ -839,7 +878,7 @@ export const useGameStore = defineStore('game', () => {
   }
 
   function claimFamilySeat(ts: number): void {
-    const slot = claimSeat(ACTIVE_TUNING, ts)
+    const slot = claimSeat(ts)
     if (!slot) return
     activeSlotId.value = slot.id
     saveIndex.value = readIndex()
@@ -866,12 +905,12 @@ export const useGameStore = defineStore('game', () => {
   }
 
   // A new family, on the way to the register: no seat until it is written in.
-  // Leaving the family in residence, or a tuning other than this page's,
-  // means a reload; the next family's scenario and tuning wait in the index.
-  function beginNewFamily(next: ScenarioId = 'standard', tuning: Tuning = ACTIVE_TUNING, ts = Date.now()): void {
-    if (activeSlotId.value !== null || tuning !== ACTIVE_TUNING) {
+  // Leaving the family in residence means a reload; the next family's
+  // scenario waits in the index.
+  function beginNewFamily(next: ScenarioId = 'standard', ts = Date.now()): void {
+    if (activeSlotId.value !== null) {
       flushAll(ts)
-      setActiveSlot(null, { tuning, scenario: next })
+      setActiveSlot(null, { scenario: next })
       reloadPage()
       return
     }
@@ -887,7 +926,7 @@ export const useGameStore = defineStore('game', () => {
     return removed
   }
 
-  // A family's save for downloading, play log and tuning included: the one
+  // A family's save for downloading, play log included: the one
   // in play as it stands, another as it was last saved
   function exportSlot(id: string, ts = Date.now()): { json: string; surname: string; generation: number } | null {
     if (id === activeSlotId.value) return { json: exportSave(ts), surname: familySurname.value, generation: generation.value }
@@ -898,35 +937,31 @@ export const useGameStore = defineStore('game', () => {
       if (!state) return null
       const rawLog = localStorage.getItem(slotPrefix(id) + 'playLog')
       const log = readPlayLog(rawLog ? JSON.parse(rawLog) : null)
-      return { json: withPlayLog(state, log, slot.tuning), surname: slot.summary?.surname ?? '', generation: slot.summary?.generation ?? 1 }
+      return { json: withPlayLog(state, log), surname: slot.summary?.surname ?? '', generation: slot.summary?.generation ?? 1 }
     } catch {
       return null
     }
   }
 
-  // A downloaded save, into a slot of its own. Its tuning comes with it.
-  // 'ladder': the file doesn't say which ladder it was played on (saves from
-  // before seats), so ask, and call again with it
-  function importSave(text: string, ts = Date.now(), chosen?: Tuning): 'ok' | 'invalid' | 'full' | 'ladder' {
-    let tuning: Tuning = 'classic'
+  // A downloaded save, into a slot of its own. One from either of the old
+  // ladders carries on, on this one.
+  function importSave(text: string, ts = Date.now()): 'ok' | 'invalid' | 'full' {
     let state = text
     let log: unknown = null
     try {
       const parsed = JSON.parse(text) as { scene?: Record<string, unknown>; tuning?: unknown }
       if (!parsed || typeof parsed !== 'object' || !parsed.scene || typeof parsed.scene !== 'object') return 'invalid'
-      if (parsed.tuning === 'trial' || parsed.tuning === 'classic') tuning = parsed.tuning
-      else if (chosen) tuning = chosen
-      else return 'ladder'
       // The play log rides along in a downloaded save; it lives apart in play
       log = parsed.scene.playLog ?? null
       delete parsed.scene.playLog
+      // Which ladder it was played on, from when there were two
       delete parsed.tuning
       state = JSON.stringify(parsed)
     } catch {
       return 'invalid'
     }
     flushAll(ts)
-    const slot = addSlot(tuning, ts)
+    const slot = addSlot(ts)
     if (!slot) return 'full'
     try {
       localStorage.setItem(slotPrefix(slot.id) + 'state', state)
@@ -997,6 +1032,7 @@ export const useGameStore = defineStore('game', () => {
     introSeen.value = loaded.introSeen
     introOpen.value = !loaded.introSeen
     tradingDeskCollapsed.value = loaded.tradingDeskCollapsed
+    uiShown.value = loaded.uiShown
     favours.value = loaded.favours
     lastUpdate.value = loaded.lastUpdate
     plays.resetGateWatch(loaded.gatesBeaten, true)
@@ -1012,6 +1048,7 @@ export const useGameStore = defineStore('game', () => {
     classModalOpen.value = false
     celebratedClassLevel.value = null
     resetTelemetry(telemetry.value, ts, loaded.money)
+    triggerRef(telemetry)
     refreshSeenItems()
     scheduleNextEvent(ts)
     // Awards already held on loading aren't news
@@ -1073,6 +1110,7 @@ export const useGameStore = defineStore('game', () => {
         offlineReport.value = catchUp
         cue('welcomeBack')
         resetTelemetry(telemetry.value, ts, money.value)
+        triggerRef(telemetry)
         refreshSeenItems()
       }
     }
@@ -1093,7 +1131,8 @@ export const useGameStore = defineStore('game', () => {
     if (source) {
       recordIncome(telemetry.value, ts, amount, source)
     }
-    observeBalance(telemetry.value, ts, money.value)
+    if (!headless()) observeBalance(telemetry.value, ts, money.value)
+    triggerRef(telemetry)
   }
 
   function addDebugMoney(amount: number, ts = nowMs.value): void {
@@ -1112,7 +1151,10 @@ export const useGameStore = defineStore('game', () => {
     if (newClass <= prevClass) {
       return false
     }
-    markTelemetryEvent(telemetry.value, 'Class')
+    if (!headless()) {
+      markTelemetryEvent(telemetry.value, 'Class')
+      triggerRef(telemetry)
+    }
     if (newClass > highestClassReached.value) {
       highestClassReached.value = newClass
       celebratedClassLevel.value = newClass
@@ -1168,9 +1210,13 @@ export const useGameStore = defineStore('game', () => {
       bosses.bossAttempt.value.purchases += 1
       if (!byBuyer) bosses.bossAttempt.value.ownPurchases = (bosses.bossAttempt.value.ownPurchases ?? 0) + 1
     }
-    map[id] = nextOwned
+    if (kind === 'jobs') jobsPurchased.value = { ...map, [id]: nextOwned }
+    else businessesOwned.value = { ...map, [id]: nextOwned }
     lifeMap[id] = (lifeMap[id] ?? 0) + quote.count
-    observeBalance(telemetry.value, nowMs.value, money.value)
+    if (!headless()) {
+      observeBalance(telemetry.value, nowMs.value, money.value)
+      triggerRef(telemetry)
+    }
 
     refreshSeenItems()
 
@@ -1178,7 +1224,10 @@ export const useGameStore = defineStore('game', () => {
     const promoted = false
     // Automation crosses milestones quietly; only your own purchases get a banner
     if (crossedMilestone !== null && save) {
-      markTelemetryEvent(telemetry.value, 'Milestone')
+      if (!headless()) {
+        markTelemetryEvent(telemetry.value, 'Milestone')
+        triggerRef(telemetry)
+      }
       const step = (MILESTONE_BASE_STEP + MILESTONE_STEP_PER_DEREGULATION_RANK * perks.value.deregulation + modifiers.value.milestoneStepBonus).toFixed(2).replace(/\.00$/, '')
       announce(`${def.label} hit ${crossedMilestone} owned: output x${step}!`)
     }
@@ -1257,7 +1306,10 @@ export const useGameStore = defineStore('game', () => {
       buyerTally[kind] += result.bought
       buyerTally[kind === 'jobs' ? 'jobsCost' : 'businessesCost'] += result.cost
       const def = kind === 'jobs' ? JOBS_BY_ID[itemId] : BUSINESSES_BY_ID[itemId]
-      noteCandlePurchase(telemetry.value, `${buyers.value[kind]!.name} bought ${result.bought} × ${def.label}`)
+      if (!headless()) {
+        noteCandlePurchase(telemetry.value, `${buyers.value[kind]!.name} bought ${result.bought} × ${def.label}`)
+        triggerRef(telemetry)
+      }
     }
     if (bought) lastAutoBuyAt.value = ts
   }
@@ -1435,7 +1487,10 @@ export const useGameStore = defineStore('game', () => {
       const slot = effect.type === 'clickBuff' ? clickBuff : businessBuff
       const current = buffView(slot.value)
       const target = effect.type === 'clickBuff' ? 'Click' : 'Business'
-      markTelemetryEvent(telemetry.value, 'Opportunity')
+      if (!headless()) {
+        markTelemetryEvent(telemetry.value, 'Opportunity')
+        triggerRef(telemetry)
+      }
       if (current && current.mult > effect.mult) {
         // Never downgrade a stronger buff that is still running
         announce(`${name}: your ${current.label} x${current.mult} is stronger, so it keeps running.`)
@@ -1448,7 +1503,10 @@ export const useGameStore = defineStore('game', () => {
     }
     if (effect.type === 'windfall') {
       const windfall = Math.max(500, unbuffedMoneyPerSecond.value * effect.seconds) * modifiers.value.windfallMult
-      markTelemetryEvent(telemetry.value, 'Opportunity')
+      if (!headless()) {
+        markTelemetryEvent(telemetry.value, 'Opportunity')
+        triggerRef(telemetry)
+      }
       creditMoney(windfall, 'windfall', ts)
       refreshSeenItems()
       announce(`${rarityPrefix}${name}: ${formatDuration(effect.seconds)} of passive income wired offshore!`)
@@ -1461,7 +1519,10 @@ export const useGameStore = defineStore('game', () => {
     // Shady Deal: 50/50 windfall vs a freeze
     if (rng() < 0.5) {
       const windfall = Math.max(1500, unbuffedMoneyPerSecond.value * effect.winSeconds) * modifiers.value.windfallMult
-      markTelemetryEvent(telemetry.value, 'Opportunity')
+      if (!headless()) {
+        markTelemetryEvent(telemetry.value, 'Opportunity')
+        triggerRef(telemetry)
+      }
       creditMoney(windfall, 'windfall', ts)
       refreshSeenItems()
       announce(`VIP-Lane Contract Approved! ${formatDuration(effect.winSeconds)} passive windfall!`)
@@ -1476,6 +1537,36 @@ export const useGameStore = defineStore('game', () => {
     )
     flushSave(ts)
     return 'shadyFreeze'
+  }
+
+  // Parts with a use now, from where the family stands
+  const uiDue = computed(() => {
+    const state: UiRevealState = {
+      generation: generation.value,
+      legacyPoints: legacyPoints.value,
+      gatesBeaten: gatesBeaten.value,
+      minRetireGate: minRetireGate.value,
+      officeFilled:
+        office.officeSeats.value.some((a) => a !== null) || office.paChairs.value.some((a) => a !== null) || office.waitingOffers.value > 0,
+      awardsHeld: awards.value.length,
+      seenJobs: Object.keys(seenItems.value.jobs).length,
+      seenBusinesses: Object.keys(seenItems.value.businesses).length,
+      anyOwned:
+        Object.values(jobsPurchased.value).some((n) => n > 0) || Object.values(businessesOwned.value).some((n) => n > 0),
+      moneyPerSecond: moneyPerSecond.value
+    }
+    return UI_PARTS.filter((p) => !uiShown.value.includes(p) && partDue(p, state))
+  })
+
+  function shows(part: UiPart): boolean {
+    return uiShown.value.includes(part) || uiDue.value.includes(part)
+  }
+
+  // Once shown, a part stays: a new generation or bloodline doesn't hide it again
+  function noteUiParts(): void {
+    if (uiShown.value.length === UI_PARTS.length) return
+    const due = uiDue.value
+    if (due.length > 0) uiShown.value = mergeUiParts(uiShown.value, due)
   }
 
   function tick(ts = Date.now()): void {
@@ -1494,6 +1585,7 @@ export const useGameStore = defineStore('game', () => {
       return
     }
     noteAwards()
+    noteUiParts()
 
     if (elapsedMs >= 60_000) {
       // Time away abandons a boss fight (no cooldown), so offline income
@@ -1510,6 +1602,7 @@ export const useGameStore = defineStore('game', () => {
         offlineReport.value = catchUp
         cue('welcomeBack')
         resetTelemetry(telemetry.value, ts, money.value)
+        triggerRef(telemetry)
       }
     } else {
       const deltaSec = Math.min(5, elapsedMs / 1000)
@@ -1529,9 +1622,13 @@ export const useGameStore = defineStore('game', () => {
     refreshSeenItems()
     // Before and after: restocking is what pushes an item back over the line
     runBuyers(ts)
-    observeBalance(telemetry.value, ts, money.value)
-    if (ts - telemetry.value.lastSampleTs >= 250) {
+    if (!headless()) {
+      observeBalance(telemetry.value, ts, money.value)
+      triggerRef(telemetry)
+    }
+    if (!headless() && ts - telemetry.value.lastSampleTs >= 250) {
       sampleTelemetry(telemetry.value, ts, moneyPerSecond.value, money.value, undefined, favourPerSecond.value, passiveSources.value)
+      triggerRef(telemetry)
     }
     maybeSpawnRandomEvent(ts)
     bosses.evaluateAttempt()
@@ -1598,7 +1695,7 @@ export const useGameStore = defineStore('game', () => {
     flushBuyerTally(ts)
     flushAll(ts)
     const key = activeKey('state')
-    return key ? withPlayLog(localStorage.getItem(key) ?? '', plays.playLog.value, residentSlot()?.tuning ?? ACTIVE_TUNING) : ''
+    return key ? withPlayLog(localStorage.getItem(key) ?? '', plays.playLog.value) : ''
   }
 
   function hireAdvisor(offerIndex: number, replaceSeat?: HireTarget): boolean {
@@ -1795,6 +1892,7 @@ export const useGameStore = defineStore('game', () => {
     achievementProgress.value = { ...EMPTY_PROGRESS }
     plays.resetGateWatch(0)
     resetTelemetry(telemetry.value, ts, 0)
+    triggerRef(telemetry)
     refreshSeenItems()
     scheduleNextEvent(ts)
     flushSave(ts)
@@ -1893,6 +1991,7 @@ export const useGameStore = defineStore('game', () => {
     lastAutoBuyAt.value = 0
     activeEvent.value = null
     resetTelemetry(telemetry.value, ts, money.value)
+    triggerRef(telemetry)
     refreshSeenItems()
     return inheritance
   }
@@ -2033,9 +2132,9 @@ export const useGameStore = defineStore('game', () => {
 
   // Achievements that follow from the state of play, checked each tick
   function checkStateAchievements(): void {
-    const jobs = ownedJobs.value
+    const jobs = jobsPurchased.value
     if (Object.values(jobs).some((n) => n > 0)) unlockAchievement('side-hustle')
-    if (Object.values(ownedBusinesses.value).some((n) => n > 0)) unlockAchievement('entrepreneur')
+    if (Object.values(businessesOwned.value).some((n) => n > 0)) unlockAchievement('entrepreneur')
     if (netWorth.value >= 1e6) unlockAchievement('comfortably-off')
     if (netWorth.value >= 1e9) unlockAchievement('billionaire')
     if (JOBS.every((j) => (jobs[j.id] ?? 0) > 0)) unlockAchievement('portfolio-career')
@@ -2133,6 +2232,7 @@ export const useGameStore = defineStore('game', () => {
     // A player's very first family still meets the intro
     fresh.introSeen = introSeen.value
     fresh.tradingDeskCollapsed = tradingDeskCollapsed.value
+    fresh.uiShown = mergeUiParts(uiShown.value, uiDue.value)
     // Rooms the player has reached stay theirs, and so does the one they chose
     fresh.roomsReached = Math.max(roomsReached.value, highestClassReached.value)
     fresh.decor = decor.value
@@ -2275,6 +2375,8 @@ export const useGameStore = defineStore('game', () => {
     openIntro,
     closeIntro,
     tradingDeskCollapsed,
+    uiShown,
+    shows,
     lastUpdate,
     nowMs,
     telemetry,
@@ -2412,7 +2514,6 @@ export const useGameStore = defineStore('game', () => {
     activeSlotId,
     hasFamily,
     seatsFull,
-    familyTuning,
     canAddSave,
     refreshSaves,
     playSave,
@@ -2431,9 +2532,10 @@ export const useGameStore = defineStore('game', () => {
     addDebugMoney,
     itemQuote,
     itemIncomeDelta,
-    // The same two, without Pinia's action wrapper: for loops that price
-    // every item many times a second (the pacing bot)
-    pricing: markRaw({ itemQuote, itemIncomeDelta }),
+    // The busiest actions without Pinia's action wrapper, which costs more
+    // than some of them do: for the pacing bot, which calls them many times
+    // a simulated second. Nothing in the game listens for actions.
+    unwrapped: markRaw({ itemQuote, itemIncomeDelta, buyItem, manualClick, tick }),
     buyItem,
     manualClick,
     spawnSpecificEvent,

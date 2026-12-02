@@ -14,8 +14,12 @@ const latest = ledger.versions.at(-1)
 const out = []
 const say = (line = '') => out.push(line)
 
-const LADDER = { classic: 'original ladder', trial: 'new ladder' }
-const RUN = (r) => `${LADDER[r.ladder ?? 'classic']}, ${r.key.includes('copies') ? 'copies' : 'one of each'}, played to ${r.to === 'duke' ? 'Duke' : 'the first class 9'}`
+// singles: one advisor, trait or inherited trait on offer at a time.
+// copies: one advisor family, held 1, 2, 3... at once.
+// favour: the real game, favouring one advisor family whenever it's offered.
+const SET = (key) =>
+  key.includes('favour') ? 'Favouring one family, in a real office' : key.includes('copies') ? 'Copies of one advisor' : 'One of each'
+const RUN = (r) => `${SET(r.key)}, played to ${r.to === 'duke' ? 'Duke' : 'the first class 9'}`
 const pct = (x) => `${x >= 0 ? '+' : ''}${(100 * x).toFixed(1)}%`
 const times = (x) => `x${x.toFixed(2)}`
 
@@ -24,7 +28,8 @@ say()
 
 // The sim's checks
 if (simFile && existsSync(simFile)) {
-  const sim = readFileSync(simFile, 'utf8')
+  // Without the terminal's colour codes
+  const sim = readFileSync(simFile, 'utf8').replace(/\x1b\[[0-9;]*m/g, '')
   const tests = sim.match(/Tests\s+(.*)/)?.[1]?.trim() ?? 'no result'
   const failed = [...sim.matchAll(/ FAIL (.*)\n(AssertionError: .*)?/g)].map((m) => `- ${m[1].trim()}${m[2] ? `: ${m[2].replace('AssertionError: ', '')}` : ''}`)
   const lines = sim.match(/line minutes \(median\): (.*)/)?.[1]
@@ -37,9 +42,16 @@ if (simFile && existsSync(simFile)) {
 say(`Compared with **${latest.version}** (${latest.label}, ${latest.date}), where it has a matching run.`)
 say()
 
+// One run a key: a workflow still asking for both of the old ladders plays
+// the one ladder twice
+const runs = new Map()
 for (const f of resultFiles) {
   if (!existsSync(f)) continue
   const run = JSON.parse(readFileSync(f, 'utf8'))
+  runs.set(run.key, run)
+}
+
+for (const run of runs.values()) {
   const base = latest.runs[run.key]
   say(`### ${RUN(run)}`)
   say()

@@ -2173,6 +2173,19 @@
   gap: 8px;
 }
 
+/* Credit owed for photos under an attribution licence */
+.scn-Credits {
+  margin-top: 12px;
+  font-size: 12px;
+}
+.scn-Credits summary {
+  cursor: pointer;
+  color: var(--color-muted);
+}
+.scn-Credits a {
+  color: inherit;
+}
+
 /* The dukedom: the end of a dynasty, and the roll of everyone in it */
 .scn-ModalKicker-gold {
   background: var(--color-gold-bg);

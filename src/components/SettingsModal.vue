@@ -86,6 +86,14 @@
         <button type="button" class="scn-Action" data-testid="open-reset" @click="reset">Reset game</button>
       </div>
 
+      <details class="scn-Credits" data-testid="photo-credits">
+        <summary>Photo credits</summary>
+        <p v-for="c in PHOTO_CREDITS" :key="c.item" class="scn-StatHint">
+          {{ c.item }}: <a :href="c.source" target="_blank" rel="noopener">{{ c.title }}</a> by {{ c.author }},
+          <a :href="c.licenceUrl" target="_blank" rel="noopener">{{ c.licence }}</a>, cropped and scaled down.
+        </p>
+      </details>
+
       <div class="scn-ModalFooter">
         <button
           v-if="!store.menuOpen"
@@ -110,6 +118,7 @@ import { useGameStore } from '../stores/game'
 import { useEscapeKey } from '../utils/useEscapeKey'
 import { roomForClass, type RoomId } from '../data/rooms'
 import { downloadSave as saveToFile } from '../utils/downloadSave'
+import { PHOTO_CREDITS } from '../data/credits'
 
 const emit = defineEmits<{ (e: 'reset'): void; (e: 'new-bloodline'): void }>()
 

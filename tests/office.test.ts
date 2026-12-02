@@ -92,6 +92,27 @@ describe('office modifiers', () => {
     expect(officeRoom([inst('head-of-finance', 2)])).toEqual({ officeSeats: 1, paChairs: 1 })
   })
 
+  it('the finance team makes the whole office cheaper to keep, the cuts adding up to a cap', () => {
+    const office = (...ids: string[]) => combineModifiers(officeModifierSources(ids.map((id) => inst(id))))
+    // Without them: the Hustle Billionaire takes 3% of income, the Proxy marks purchases up 3%
+    const plain = office('hustle-billionaire', 'proxy')
+    expect(plain.incomeDrain).toBeCloseTo(0.03)
+    expect(plain.purchaseCostMult).toBeCloseTo(1.03)
+    // A Head of Finance (1% of income themselves) waives a quarter of everyone's upkeep, theirs included
+    const head = office('hustle-billionaire', 'proxy', 'head-of-finance')
+    expect(head.incomeDrain).toBeCloseTo(0.04 * 0.75)
+    expect(head.purchaseCostMult).toBeCloseTo(1.03 ** 0.75)
+    // Cuts add up rather than compound: 25% and 35% waive 60% between them
+    const two = office('hustle-billionaire', 'head-of-finance', 'group-cfo')
+    expect(two.incomeDrain).toBeCloseTo(0.06 * 0.4)
+    // and no more than 60% however many there are
+    const many = office('hustle-billionaire', 'group-cfo', 'group-cfo', 'group-cfo')
+    expect(many.incomeDrain).toBeCloseTo(0.09 * 0.4)
+    // Nothing they bring multiplies income
+    expect(many.businessMult).toBe(1)
+    expect(many.clickMult).toBeCloseTo(plain.clickMult)
+  })
+
   it('campaigns build with minutes in office and stop at their cap', () => {
     const early = combineModifiers(officeModifierSources([inst('flour-campaigner', 0, 10 * 60_000)]))
     expect(early.sectorCostMult.food).toBeCloseTo(0.9)

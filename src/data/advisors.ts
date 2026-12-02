@@ -59,6 +59,10 @@ export interface AdvisorDef {
   // More room in the family office while they're on staff: office seats and
   // PA chairs (scaled by a PA's standing, like any effect)
   room?: { officeSeats?: number; paChairs?: number }
+  // Share of every advisor's upkeep (their cut of income, or their mark-up on
+  // purchases) waived while they're on staff. Shares add up, to at most
+  // UPKEEP_CUT_CAP (engine/office.ts); a PA's standing scales it
+  upkeepCut?: number
   campaign?: Campaign
 }
 
@@ -511,12 +515,13 @@ export const ADVISORS: ReadonlyArray<AdvisorDef> = [
     family: 'financeTeam',
     rarity: 'common',
     roles: ['finance'],
-    effectText: 'Clears a desk in the back office: one more office seat.',
+    effectText: 'Clears a desk in the back office: one more office seat, and the whole office costs 15% less to keep.',
     costText: 'Takes 1% of all income.',
     hireFeeShare: FEE.common,
     mods: {},
     upkeep: { incomeDrain: 0.01 },
-    room: { officeSeats: 1 }
+    room: { officeSeats: 1 },
+    upkeepCut: 0.15
   },
   {
     id: 'head-of-finance',
@@ -524,12 +529,13 @@ export const ADVISORS: ReadonlyArray<AdvisorDef> = [
     family: 'financeTeam',
     rarity: 'rare',
     roles: ['finance'],
-    effectText: 'Redraws the floor plan: two more office seats.',
+    effectText: 'Redraws the floor plan: two more office seats, and the whole office costs 25% less to keep.',
     costText: 'Takes 1% of all income.',
     hireFeeShare: FEE.rare,
     mods: {},
     upkeep: { incomeDrain: 0.01 },
-    room: { officeSeats: 2 }
+    room: { officeSeats: 2 },
+    upkeepCut: 0.25
   },
   {
     id: 'group-cfo',
@@ -537,12 +543,13 @@ export const ADVISORS: ReadonlyArray<AdvisorDef> = [
     family: 'financeTeam',
     rarity: 'legendary',
     roles: ['finance'],
-    effectText: 'Restructures the whole operation: one more office seat and one more PA chair.',
+    effectText: 'Restructures the whole operation: one more office seat, one more PA chair, and the whole office costs 35% less to keep.',
     costText: 'Takes 2% of all income.',
     hireFeeShare: FEE.legendary,
     mods: {},
     upkeep: { incomeDrain: 0.02 },
-    room: { officeSeats: 1, paChairs: 1 }
+    room: { officeSeats: 1, paChairs: 1 },
+    upkeepCut: 0.35
   },
   {
     id: 'sommelier',

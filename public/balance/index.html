@@ -148,17 +148,12 @@ details p, details li { color: var(--ink-soft); }
 
   <nav class="tabs" role="tablist" aria-label="View">
     <button type="button" role="tab" id="tab-rankings" aria-controls="rankings" aria-selected="true">Rankings</button>
+    <button type="button" role="tab" id="tab-favour" aria-controls="rankings" aria-selected="false">Favoured families</button>
     <button type="button" role="tab" id="tab-copies" aria-controls="copies" aria-selected="false">Copies</button>
   </nav>
 
   <div class="controls">
     <label class="control"><span>Version</span><select id="version"></select></label>
-    <label class="control"><span>Ladder</span>
-      <select id="ladder">
-        <option value="">Original</option>
-        <option value="trial-">New ladder</option>
-      </select>
-    </label>
     <label class="control"><span>Played to</span>
       <select id="to">
         <option value="duke">Duke</option>
@@ -169,9 +164,10 @@ details p, details li { color: var(--ink-soft); }
   <p class="version-note" id="version-note"></p>
 
   <section id="rankings" class="view" role="tabpanel" aria-labelledby="tab-rankings">
+    <p class="lede" id="favour-lede" hidden>The real game, introductions and heirs as they come, with the bot taking this family's advisors whenever one is offered, against the same bot favouring no family. It shows what chasing a family is worth once the office also has to hold whatever else turns up. <strong>Holds</strong> is how many of the family the office had on average.</p>
     <div class="controls">
       <label class="control"><span>Compare with</span><select id="compare"></select></label>
-      <label class="control"><span>Show</span>
+      <label class="control" id="kind-control"><span>Show</span>
         <select id="kind">
           <option value="">Everything</option>
           <option value="advisor">Advisors</option>
@@ -237,7 +233,8 @@ details p, details li { color: var(--ink-soft); }
     <ul>
       <li><strong>Heir and inherited traits:</strong> every heir the game drafts carries the trait being measured. The draft still happens and the bot still picks an heir.</li>
       <li><strong>Advisors:</strong> every introduction offers only the advisor being measured. Introductions still come when ordeals are won, the bot takes the advisor or turns them down, and the office empties at retirement as usual. In <strong>Rankings</strong> it holds one of the family at a time; in <strong>Copies</strong> it takes them until it holds that many, and <em>held</em> shows how many it really had.</li>
-      <li><strong>Baseline:</strong> heirs with no traits, and every introduction turned down.</li>
+      <li><strong>Favoured families:</strong> nothing is fixed but the seeds. The bot takes an advisor of the favoured family whenever one is offered, and otherwise plays as usual; the baseline is the same bot favouring nobody.</li>
+      <li><strong>Baseline:</strong> heirs with no traits, and every introduction turned down (for favoured families, see above).</li>
       <li><strong>Worth</strong> reads the time saved against runs with all income multiplied by 1.1, 1.25, 1.5, 2 and 3. That multiplier isn't in the game: it is the ruler, so worth x2 saves as much time as doubling all income would. <strong>Time saved</strong> is against the baseline, seed by seed, with one standard error beside it.</li>
     </ul>
     <p>The bot plays better than most people, and that shapes what it can value:</p>
@@ -247,17 +244,20 @@ details p, details li { color: var(--ink-soft); }
       <li>It never leaves, so offline earnings never count, and it pays the first answer to every scandal.</li>
       <li>It retires after 12 minutes without a new class, buys perks in a set order and picks the rarest heir and advisor on offer.</li>
     </ul>
+    <p>Until v2 there were two ladders, the original and a trial one that replaced it. A version shows the runs it has on whichever it was played, and only versions played on the same ladder are compared.</p>
     <p>Versions are filed with <code>node scripts/ledger.mjs add</code>, which keeps each patch's runs in <code>public/balance/ledger.json</code>.</p>
   </details>
 </main>
 
 <script>
 (() => {
-  const KIND = { advisor: 'Advisor', trait: 'Heir trait', inherited: 'Inherited', income: 'Yardstick' }
+  const KIND = { advisor: 'Advisor', trait: 'Heir trait', inherited: 'Inherited', income: 'Yardstick', favour: 'Family' }
   const $ = (id) => document.getElementById(id)
-  const els = { version: $('version'), compare: $('compare'), ladder: $('ladder'), to: $('to'), kind: $('kind'), find: $('find') }
+  const els = { version: $('version'), compare: $('compare'), to: $('to'), kind: $('kind'), find: $('find') }
   let ledger = null
   let sort = { key: 'worth', dir: -1 }
+  // The rankings table shows one set of runs: singles ('') or favoured families ('favour-')
+  let set = ''
 
   const pct = (x) => `${x >= 0 ? '+' : ''}${(100 * x).toFixed(1)}%`
   const times = (x) => `x${x.toFixed(2)}`
@@ -269,23 +269,36 @@ details p, details li { color: var(--ink-soft); }
 
   function remember() {
     try {
-      localStorage.setItem('balance-ledger', JSON.stringify({ ladder: els.ladder.value, to: els.to.value, kind: els.kind.value }))
+      localStorage.setItem('balance-ledger', JSON.stringify({ to: els.to.value, kind: els.kind.value }))
     } catch {}
   }
   function recall() {
     try {
       const v = JSON.parse(localStorage.getItem('balance-ledger') || '{}')
       if (v.to) els.to.value = v.to
-      if (v.ladder !== undefined) els.ladder.value = v.ladder
       if (v.kind !== undefined) els.kind.value = v.kind
     } catch {}
   }
 
-  function runOf(versionId, to) {
-    const v = ledger.versions.find((x) => x.version === versionId)
-    const key = els.ladder.value + to
-    return v && v.runs[key] ? v.runs[key] : null
+  // A version's run of a set, on whichever ladder it was played: the trial
+  // ladder's runs carry 'trial-' in their key, the original ladder's don't
+  function ladderOf(v) {
+    return v && Object.keys(v.runs).some((k) => k.startsWith('trial-')) ? 'trial-' : ''
   }
+  function runOf(versionId, key) {
+    const v = ledger.versions.find((x) => x.version === versionId)
+    return v ? (v.runs[ladderOf(v) + key] ?? null) : null
+  }
+  // The version compared with, only when it was played on the same ladder
+  function comparable(versionId) {
+    const a = ledger.versions.find((x) => x.version === els.version.value)
+    const b = ledger.versions.find((x) => x.version === versionId)
+    return a && b && ladderOf(a) === ladderOf(b)
+  }
+  const LADDER_NAME = { '': 'the original ladder', 'trial-': 'the trial ladder' }
+
+  // A favoured-family row is named for its family
+  const nameOf = (r) => (r.kind === 'favour' ? FAMILY[r.family] || r.name : r.name)
 
   function ranked(run) {
     const rows = run ? run.rows.filter((r) => r.kind !== 'income') : []
@@ -295,22 +308,23 @@ details p, details li { color: var(--ink-soft); }
 
   function render() {
     const to = els.to.value
-    const run = runOf(els.version.value, to)
-    const before = els.compare.value ? runOf(els.compare.value, to) : null
+    const run = runOf(els.version.value, set + to)
+    const before = els.compare.value && comparable(els.compare.value) ? runOf(els.compare.value, set + to) : null
     const now = ranked(run)
     const then = ranked(before)
     const v = ledger.versions.find((x) => x.version === els.version.value)
 
     $('version-note').textContent = v
-      ? `${v.version}: ${v.label}. Filed ${v.date}, commit ${v.commit}${run ? `, ${run.seeds} seeds, baseline ${run.baselineHours.toFixed(2)} h` : ''}.`
+      ? `${v.version}: ${v.label}. Filed ${v.date}, commit ${v.commit}, on ${LADDER_NAME[ladderOf(v)]}${run ? `, ${run.seeds} seeds, baseline ${run.baselineHours.toFixed(2)} h` : ''}.` +
+        (els.compare.value && !comparable(els.compare.value) ? ` ${els.compare.value} was played on another ladder, so it isn't compared.` : '')
       : ''
 
     const find = els.find.value.trim().toLowerCase()
-    const kind = els.kind.value
+    const kind = set ? '' : els.kind.value
     let rows = []
     for (const r of now.values()) {
       if (kind && r.kind !== kind) continue
-      if (find && !r.name.toLowerCase().includes(find)) continue
+      if (find && !nameOf(r).toLowerCase().includes(find)) continue
       const old = then.get(r.id)
       rows.push({
         ...r,
@@ -348,8 +362,8 @@ details p, details li { color: var(--ink-soft); }
         return td
       }
       cell(isYard ? '' : String(r.rank), 'num')
-      cell(r.name, 'name')
-      cell(KIND[r.kind] || r.kind, 'kind')
+      cell(nameOf(r), 'name')
+      cell(r.kind === 'favour' && r.held !== undefined ? `Holds ${r.held.toFixed(1)}` : KIND[r.kind] || r.kind, 'kind')
       cell(times(r.worth), 'num')
       const bar = cell('', 'bar')
       const track = document.createElement('div')
@@ -398,14 +412,14 @@ details p, details li { color: var(--ink-soft); }
       lede.replaceChildren(
         'Played to ',
         to === 'duke' ? 'Duke' : 'the first class 9',
-        ', ',
-        Object.assign(document.createElement('strong'), { textContent: top.name }),
+        set ? ', favouring ' : ', ',
+        Object.assign(document.createElement('strong'), { textContent: nameOf(top) }),
         ` is worth the most (${times(top.worth)} income) and `,
-        Object.assign(document.createElement('strong'), { textContent: bottom.name }),
+        Object.assign(document.createElement('strong'), { textContent: nameOf(bottom) }),
         ` the least (${times(bottom.worth)}). ${useless} of ${all.length} are worth under x1.05.`
       )
     } else {
-      $('lede').textContent = 'This version has no runs of that length on this ladder yet.'
+      $('lede').textContent = set ? 'This version has no favoured-family runs of that length.' : 'This version has no runs of that length yet.'
     }
     for (const btn of document.querySelectorAll('th button')) {
       btn.setAttribute('aria-sort', btn.dataset.sort === sort.key ? (sort.dir < 0 ? 'descending' : 'ascending') : 'none')
@@ -442,7 +456,7 @@ details p, details li { color: var(--ink-soft); }
 
   function renderCopies() {
     const v = ledger.versions.find((x) => x.version === els.version.value)
-    const run = v ? v.runs[`${els.ladder.value}copies-${els.to.value}`] : null
+    const run = v ? v.runs[`${ladderOf(v)}copies-${els.to.value}`] : null
     const head = $('copy-head')
     const body = $('copy-rows')
     head.replaceChildren()
@@ -568,14 +582,22 @@ details p, details li { color: var(--ink-soft); }
   }
 
   function showView(name) {
-    const view = name === 'copies' ? 'copies' : 'rankings'
-    for (const id of ['rankings', 'copies']) {
-      $(id).hidden = id !== view
-      $(`tab-${id}`).setAttribute('aria-selected', String(id === view))
+    const tab = name === 'copies' || name === 'favour' ? name : 'rankings'
+    const view = tab === 'copies' ? 'copies' : 'rankings'
+    for (const id of ['rankings', 'copies']) $(id).hidden = id !== view
+    for (const id of ['rankings', 'favour', 'copies']) $(`tab-${id}`).setAttribute('aria-selected', String(id === tab))
+    // The favoured families share the rankings table
+    const nextSet = tab === 'favour' ? 'favour-' : ''
+    $('favour-lede').hidden = tab !== 'favour'
+    $('kind-control').hidden = tab === 'favour'
+    if (nextSet !== set) {
+      set = nextSet
+      render()
     }
-    if (location.hash.slice(1) !== view) history.replaceState(null, '', view === 'rankings' ? location.pathname : '#copies')
+    if (location.hash.slice(1) !== tab) history.replaceState(null, '', tab === 'rankings' ? location.pathname : `#${tab}`)
   }
   $('tab-rankings').addEventListener('click', () => showView('rankings'))
+  $('tab-favour').addEventListener('click', () => showView('favour'))
   $('tab-copies').addEventListener('click', () => showView('copies'))
   window.addEventListener('hashchange', () => showView(location.hash.slice(1)))
   for (const el of Object.values(copyEls)) el.addEventListener('change', () => renderCopies())
